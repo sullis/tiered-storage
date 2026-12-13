@@ -1,6 +1,5 @@
 package com.pinterest.kafka.tieredstorage.consumer;
 
-import com.adobe.testing.s3mock.junit5.S3MockExtension;
 import com.pinterest.kafka.tieredstorage.common.SegmentUtils;
 import com.pinterest.kafka.tieredstorage.common.Utils;
 import com.pinterest.kafka.tieredstorage.common.metadata.TimeIndex;
@@ -12,7 +11,10 @@ import org.apache.log4j.Logger;
 import org.apache.zookeeper.KeeperException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.extension.RegisterExtension;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.utility.DockerImageName;
 import org.mockito.MockedStatic;
 import org.mockito.exceptions.base.MockitoException;
 import software.amazon.awssdk.auth.credentials.AnonymousCredentialsProvider;
@@ -20,6 +22,8 @@ import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3AsyncClient;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.S3Configuration;
+import software.amazon.awssdk.services.s3.model.BucketAlreadyOwnedByYouException;
 import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.nio.spi.s3.S3ClientStore;
@@ -42,6 +46,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
+@Testcontainers
 public class TestS3Base extends TestBase {
     protected static final Logger LOG = LogManager.getLogger(TestS3Utils.class.getName());
     protected static final String S3_BUCKET = "test-bucket";
@@ -56,25 +61,33 @@ public class TestS3Base extends TestBase {
     protected static final int TEST_TOPIC_A_P1_NUM_RECORDS = 10019;   // mock test data living in src/test/resources/log-files/test_topic_a-1
     protected static final int TEST_TOPIC_A_P2_NUM_RECORDS = 10249;    // mock test data living in src/test/resources/log-files/test_topic_a-2
 
-    @RegisterExtension
-    protected static final S3MockExtension S3_MOCK =
-            S3MockExtension.builder().silent().withSecureConnection(false).build();
+    @Container
+    protected static final GenericContainer<?> S3_MOCK_CONTAINER = new GenericContainer<>(DockerImageName.parse("adobe/s3mock:5.2.3"))
+            .withExposedPorts(9090)
+            .withEnv("debug", "false");
     protected S3Client s3Client;
     protected S3AsyncClient s3AsyncClient;
     private static MockedStatic<S3Records> s3RecordsMockedStatic;
 
     @BeforeEach
     void setup() throws InterruptedException, IOException, KeeperException, ExecutionException, ClassNotFoundException, InvocationTargetException, NoSuchMethodException, InstantiationException, IllegalAccessException {
+        String endpoint = String.format("http://%s:%d", S3_MOCK_CONTAINER.getHost(), S3_MOCK_CONTAINER.getMappedPort(9090));
         s3Client = S3Client.builder()
-                .endpointOverride(URI.create(S3_MOCK.getServiceEndpoint()))
+                .endpointOverride(URI.create(endpoint))
                 .region(Region.US_EAST_1)
                 .credentialsProvider(AnonymousCredentialsProvider.create())
+                .serviceConfiguration(S3Configuration.builder().pathStyleAccessEnabled(true).build())
                 .build();
-        s3Client.createBucket(CreateBucketRequest.builder().bucket(S3_BUCKET).build());
+        try {
+            s3Client.createBucket(CreateBucketRequest.builder().bucket(S3_BUCKET).build());
+        } catch (BucketAlreadyOwnedByYouException e) {
+            // the s3mock container is shared across tests; the bucket may already exist
+        }
         s3AsyncClient = S3AsyncClient.builder()
-                .endpointOverride(URI.create(S3_MOCK.getServiceEndpoint()))
+                .endpointOverride(URI.create(endpoint))
                 .region(Region.US_EAST_1)
                 .credentialsProvider(AnonymousCredentialsProvider.create())
+                .serviceConfiguration(S3Configuration.builder().pathStyleAccessEnabled(true).build())
                 .build();
     }
 

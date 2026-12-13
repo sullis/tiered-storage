@@ -20,6 +20,8 @@ import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3AsyncClient;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.BucketAlreadyOwnedByYouException;
+import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
@@ -40,9 +42,8 @@ public class TestS3ContainerBase {
     protected static final String TEST_CLUSTER = "test-cluster-base";
     protected static final String TEST_TOPIC_A = "test_topic_a";
     @Container
-    public static final GenericContainer<?> S3_MOCK_CONTAINER = new GenericContainer<>(DockerImageName.parse("adobe/s3mock:4.2.0"))
+    public static final GenericContainer<?> S3_MOCK_CONTAINER = new GenericContainer<>(DockerImageName.parse("adobe/s3mock:5.2.3"))
             .withExposedPorts(9090) // http
-            .withEnv("initialBuckets", S3_BUCKET)
             .withEnv("debug", "false");
 
     protected S3Client s3Client;
@@ -62,6 +63,11 @@ public class TestS3ContainerBase {
                 .responseChecksumValidation(ResponseChecksumValidation.WHEN_REQUIRED)
                 .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)
                 .build();
+        try {
+            s3Client.createBucket(CreateBucketRequest.builder().bucket(S3_BUCKET).build());
+        } catch (BucketAlreadyOwnedByYouException e) {
+            // the s3mock container is shared across tests; the bucket may already exist
+        }
         s3AsyncClient = S3AsyncClient.builder()
                 .endpointOverride(URI.create(endpoint))
                 .region(Region.US_EAST_1)
